@@ -45,7 +45,7 @@ A Streamlit dashboard that splits customers into segments so a business can targ
 git clone https://github.com/Mohd-Hanan/IML-PROJECT.git
 cd IML-PROJECT
 pip install -r requirements.txt
-streamlit run app1.py
+streamlit run legacy/app1.py
 ```
 
 ## Use your own data
@@ -54,14 +54,25 @@ Upload a CSV from the sidebar. It needs these columns, spelled exactly like this
 
 `Gender`, `Age`, `Annual Income (k$)`, `Spending Score (1-100)`
 
-## Project structure
+## Phase 1 backend
 
+From the repository root, in a virtual environment (tested with Python 3.14):
+
+```bash
+pip install -r backend/requirements.txt
+pytest -q
+uvicorn backend.app:app
 ```
-IML-PROJECT/
-├── app1.py            # Streamlit app: UI, clustering, personas, prediction
-├── dataset.csv        # default customer dataset
-└── requirements.txt
-```
+
+The only application endpoint is `GET /api/health` (returns `{"status":"ok"}`). The dashboard above still runs independently.
+
+- [Legacy dashboard and original dataset](legacy/)
+- [Framework-independent preprocessing, clustering and PCA](backend/core/)
+- [Backend default dataset](backend/data/default_dataset.csv)
+- [Parity and health tests](backend/tests/)
+- [Phase 1 decisions and measured baseline](docs/decisions.md)
+
+To intentionally recapture the [reference metrics](backend/tests/fixtures/legacy_baseline.json), install the root requirements and run `python scripts/capture_legacy_baseline.py`. Routine tests only read the fixture.
 
 ## Team
 
