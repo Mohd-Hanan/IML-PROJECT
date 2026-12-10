@@ -81,7 +81,7 @@ Inertia measures within-cluster squared distance in the selected scaled feature 
 
 ### DBSCAN benchmark, new work for Phase 3
 
-The original project uses K-Means. For this benchmark, both algorithms use the same 100 standardized income and spending observations. K-Means at k=3 scores 0.4440 across all 100. DBSCAN's highest silhouette is 0.8750 across the 18 observations it assigns to clusters. It labels the other 82 as noise. At 96–98% coverage its silhouette falls to 0.2218–0.2263. Silhouette favours compact, round clusters, which biases this comparison towards K-Means.
+The original project uses K-Means. For this benchmark, both algorithms use the same 100 standardized income and spending observations. DBSCAN’s 0.875 silhouette uses only 18 non-noise customers, so it is not comparable to K-Means’ 0.444 across all 100 customers. The fairer comparison uses DBSCAN settings that cluster 96–98 customers, where its silhouette is 0.22–0.23. Silhouette favours compact, round clusters, which biases this comparison towards K-Means.
 
 | eps | Minimum samples | Clusters | Noise fraction | Silhouette excluding noise |
 |---:|---:|---:|---:|---:|
@@ -97,3 +97,19 @@ The original project uses K-Means. For this benchmark, both algorithms use the s
 Verified that integer n_init controls the initialization count, silhouette requires at least two labels and fewer labels than observations, and DBSCAN labels noise as −1. These rules govern the feasible sweep and the benchmark's noise exclusion. [KMeans](https://scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html) · [Silhouette](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.silhouette_score.html) · [DBSCAN](https://scikit-learn.org/stable/modules/generated/sklearn.cluster.DBSCAN.html)
 
 The analyze endpoint takes one file and one JSON-encoded text field named config in a multipart request. Its limits and in-memory parsing match validation. [FastAPI forms and files](https://fastapi.tiangolo.com/tutorial/request-forms-and-files/)
+
+## Phase 4 personas and assignment
+
+Each centroid is compared with the mean and population standard deviation of its training features, including when robust scaling was used for clustering. A feature at least 0.35 standard deviations above or below its mean is labelled high or low. On the 100-row default data at k=4, the enthusiastic spenders’ income is 0.39 standard deviations below average and their spending is 0.93 above. At k=5 the active spenders’ income is only 0.17 below average while spending is 0.89 above. The 0.35 cutoff distinguishes these two profiles. It is a naming choice and has no effect on assignment.
+
+Recognized income and spending combinations receive friendly names. The youngest group can qualify as young trendsetters if age is low and spending is high. Other groups use their two most extreme standardized features, or Mainstream when all features are near average. Name collisions are resolved using the actual centroid values, starting with the feature whose standardized values differ most across the colliding groups. Binary features are described using category shares. The warning threshold uses the exact share of usable rows, strictly below 5%.
+
+The JSON bundle records feature order, category encodings, fitted scaling parameters, training ranges, scaled centroids and personas. Prediction uses Euclidean distance in those scaled coordinates. Separation is 1 − nearest distance / second-nearest distance. It is a distance gap, not a probability. Equal distances give zero separation, with the lower centroid index selected on a tie. Numeric values more than 10% of the observed training span beyond either endpoint trigger a warning. For example, a training range of 0–10 triggers a warning above 11 or below −1. [scikit-learn KMeans prediction](https://scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html)
+
+Export retains the original fields of the rows used by the fit, including the source values where median imputation was applied. Existing cluster or persona columns receive a source_ prefix, repeated as needed to preserve every input column. The endpoint returns the CSV in memory. [FastAPI response media types](https://fastapi.tiangolo.com/advanced/custom-response/)
+
+### Local analysis timing
+
+Two local in-process HTTP runs of the complete multipart endpoint took 1.51 s each on the 100-row default CSV (recommended k=3), and 46.15 s and 43.05 s on the same 5,000-row synthetic CSV (recommended k=4). Each run started with the default CSV and then submitted the synthetic CSV. Timings include intake, fitting, scoring and response serialization. They exclude network transit and deployment startup. The synthetic data used NumPy default_rng(42), 5,000 uniform income draws from 15 to 140 followed by 5,000 integer spending draws from 1 through 100. Both runs used the default analysis config and one OpenMP and OpenBLAS thread.
+
+A complete sweep uses 9 candidate values of k and 10 seeds, giving 90 fitted K-Means estimators with 10 initializations each. Analysis reuses the selected fit for assignments, persona descriptions and the bundle. Export with explicit k uses one estimator. Automatic export needs only the 9 base-seed fits used in the recommendation. Prediction fits zero estimators.

@@ -3,13 +3,14 @@
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from backend.core.evaluation import analyze_features
+from backend.core.bundle import ModelBundle, apply_bundle
+from backend.core.evaluation import analyze_features, cluster_profiles, fit_selection
 from backend.core.schema import MAX_FILE_BYTES, IntakeLimitError, prepare_dataset, read_csv, suggest_mapping, validate
 
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + 64_000
@@ -95,7 +96,7 @@ class AnalysisConfig(BaseModel):
     k: int | None = None
 
 
-def analyze_csv(payload: bytes, config: AnalysisConfig) -> dict:
+def prepare_csv(payload: bytes, config: AnalysisConfig):
     data = read_csv(payload)
     features = config.features
     if features is None:
@@ -105,15 +106,19 @@ def analyze_csv(payload: bytes, config: AnalysisConfig) -> dict:
     report, cleaned = prepare_dataset(data, features, config.missing, config.categorical_columns)
     if not report["valid"]:
         raise ValueError(" ".join(report["issues"]))
-    result = analyze_features(cleaned, config.k, config.scaler, config.seed)
+    return data, report, cleaned
+
+
+def analyze_csv(payload: bytes, config: AnalysisConfig) -> dict:
+    _, report, cleaned = prepare_csv(payload, config)
+    result = analyze_features(cleaned, config.k, config.scaler, config.seed, report["categories"])
     result["warnings"].extend(report["issues"])
     result["categories"] = report["categories"]
     return result
 
 
-@app.post("/api/analyze", openapi_extra=upload_schema(config_field=True))
-async def analyze_upload(request: Request) -> dict:
-    """Analyze a CSV using a JSON config supplied as a multipart text field."""
+@asynccontextmanager
+async def configured_upload(request: Request):
     async with csv_upload(request, config_field=True) as (payload, config_json):
         if not isinstance(config_json, str):
             raise HTTPException(422, "Include a config field containing a JSON object.")
@@ -122,4 +127,47 @@ async def analyze_upload(request: Request) -> dict:
         except ValidationError as exc:
             detail = exc.errors(include_input=False, include_url=False)
             raise HTTPException(422, detail) from exc
+        yield payload, config
+
+
+@app.post("/api/analyze", openapi_extra=upload_schema(config_field=True))
+async def analyze_upload(request: Request) -> dict:
+    """Analyze a CSV using a JSON config supplied as a multipart text field."""
+    async with configured_upload(request) as (payload, config):
         return await run_in_threadpool(analyze_csv, payload, config)
+
+
+class PredictionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_bundle: ModelBundle
+    customer: dict
+
+
+@app.post("/api/predict")
+def predict(request: PredictionRequest) -> dict:
+    try:
+        return apply_bundle(request.model_bundle, request.customer)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def export_csv(payload: bytes, config: AnalysisConfig) -> str:
+    data, report, cleaned = prepare_csv(payload, config)
+    transform, _, model, _, _ = fit_selection(cleaned, config.k, config.scaler, config.seed, full_sweep=False)
+    clusters = cluster_profiles(cleaned, report["categories"], transform, model)
+    rows = data.loc[cleaned.index].copy()
+    for name, values in (("cluster", model.labels_), ("persona", [clusters[i]["persona"] for i in model.labels_])):
+        if name in rows:
+            original = "source_" + name
+            while original in rows:
+                original = "source_" + original
+            rows.rename(columns={name: original}, inplace=True)
+        rows[name] = values
+    return rows.to_csv(index=False)
+
+
+@app.post("/api/export", openapi_extra=upload_schema(config_field=True), response_class=Response)
+async def export_upload(request: Request) -> Response:
+    async with configured_upload(request) as (payload, config):
+        csv = await run_in_threadpool(export_csv, payload, config)
+        return Response(csv, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="segments.csv"'})

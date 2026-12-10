@@ -28,24 +28,23 @@ def fit_selection(cleaned, k, scaler, seed, *, full_sweep):
     if k is not None and not 2 <= k <= upper:
         raise ValueError(f"Choose k from 2 to {upper} for these {len(cleaned)} usable rows.")
 
+    if not full_sweep and k is not None:
+        return transform, scaled, fit_kmeans(scaled, k, seed), k, []
+
     sweep = []
     models = {}
-    counts = range(2, upper + 1) if full_sweep or k is None else [k]
-    for count in counts:
+    for count in range(2, upper + 1):
         scores = []
         for offset in range(10 if full_sweep else 1):
             model = fit_kmeans(scaled, count, (seed + offset) % 2**32)
-            if full_sweep or k is None:
-                scores.append(float(silhouette_score(scaled, model.labels_)))
+            scores.append(float(silhouette_score(scaled, model.labels_)))
             if offset == 0:
                 models[count] = model
-        if not scores:
-            continue
         sweep.append(dict(k=count, inertia=float(models[count].inertia_), silhouette=scores[0],
                           stability=dict(silhouette_mean=float(np.mean(scores)),
                                          silhouette_std=float(np.std(scores)))))
 
-    recommended = recommend_k(sweep) if sweep else k
+    recommended = recommend_k(sweep)
     chosen = recommended if k is None else k
     return transform, scaled, models[chosen], recommended, sweep
 
