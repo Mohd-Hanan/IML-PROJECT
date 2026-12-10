@@ -10,7 +10,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from backend.core.bundle import ModelBundle, apply_bundle
-from backend.core.evaluation import analyze_features, cluster_profiles, fit_selection
+from backend.core.evaluation import analyze_features, cluster_profiles, fit_selection, sweep_features
 from backend.core.schema import MAX_FILE_BYTES, IntakeLimitError, prepare_dataset, read_csv, suggest_mapping, validate
 
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + 64_000
@@ -94,6 +94,7 @@ class AnalysisConfig(BaseModel):
     scaler: Literal["standard", "robust"] = "standard"
     seed: int = Field(default=42, ge=0, lt=2**32)
     k: int | None = None
+    include_stability: bool = False
 
 
 def prepare_csv(payload: bytes, config: AnalysisConfig):
@@ -111,7 +112,8 @@ def prepare_csv(payload: bytes, config: AnalysisConfig):
 
 def analyze_csv(payload: bytes, config: AnalysisConfig) -> dict:
     _, report, cleaned = prepare_csv(payload, config)
-    result = analyze_features(cleaned, config.k, config.scaler, config.seed, report["categories"])
+    result = analyze_features(cleaned, config.k, config.scaler, config.seed, report["categories"],
+                              config.include_stability)
     result["warnings"].extend(report["issues"])
     result["categories"] = report["categories"]
     return result
@@ -137,6 +139,22 @@ async def analyze_upload(request: Request) -> dict:
         return await run_in_threadpool(analyze_csv, payload, config)
 
 
+def sweep_csv(payload: bytes, config: AnalysisConfig) -> dict:
+    if config.k is not None:
+        raise ValueError("Omit k for a sweep. Use /api/analyze to fit a specific k.")
+    _, report, cleaned = prepare_csv(payload, config)
+    result = sweep_features(cleaned, config.scaler, config.seed)
+    result["warnings"].extend(report["issues"])
+    return result
+
+
+@app.post("/api/sweep", openapi_extra=upload_schema(config_field=True))
+async def sweep_upload(request: Request) -> dict:
+    """Recommend k and measure ten-seed stability at that k."""
+    async with configured_upload(request) as (payload, config):
+        return await run_in_threadpool(sweep_csv, payload, config)
+
+
 class PredictionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model_bundle: ModelBundle
@@ -153,7 +171,8 @@ def predict(request: PredictionRequest) -> dict:
 
 def export_csv(payload: bytes, config: AnalysisConfig) -> str:
     data, report, cleaned = prepare_csv(payload, config)
-    transform, _, model, _, _ = fit_selection(cleaned, config.k, config.scaler, config.seed, full_sweep=False)
+    selection = fit_selection(cleaned, config.k, config.scaler, config.seed)
+    transform, model = selection.transform, selection.model
     clusters = cluster_profiles(cleaned, report["categories"], transform, model)
     rows = data.loc[cleaned.index].copy()
     for name, values in (("cluster", model.labels_), ("persona", [clusters[i]["persona"] for i in model.labels_])):

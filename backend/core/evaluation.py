@@ -1,8 +1,10 @@
 """K-Means selection and a standalone DBSCAN benchmark on scaled features."""
 
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
-from sklearn.cluster import DBSCAN
+from sklearn.cluster import DBSCAN, KMeans
 from sklearn.decomposition import PCA
 from sklearn.metrics import silhouette_score
 from sklearn.preprocessing import RobustScaler, StandardScaler
@@ -18,8 +20,40 @@ def recommend_k(sweep: list[dict]) -> int:
     return min(row["k"] for row in sweep if row["silhouette"] >= best - 0.02)
 
 
-def fit_selection(cleaned, k, scaler, seed, *, full_sweep):
-    """Reuse the chosen base-seed model for every downstream result."""
+SILHOUETTE_SAMPLE = 2000
+SAMPLE_SEED = 42
+
+
+def score_model(scaled, model):
+    """Use a fixed row sample for large inputs, independent of the model seed."""
+    if len(scaled) <= SILHOUETTE_SAMPLE:
+        return float(silhouette_score(scaled, model.labels_))
+    try:
+        return float(silhouette_score(scaled, model.labels_, sample_size=SILHOUETTE_SAMPLE,
+                                      random_state=SAMPLE_SEED))
+    except ValueError:
+        # A uniform sample may miss every minority group. Reserve one row per label.
+        rng = np.random.RandomState(SAMPLE_SEED)
+        order = rng.permutation(len(scaled))
+        if np.unique(model.labels_[order[:SILHOUETTE_SAMPLE]]).size != 1:
+            raise
+        _, first = np.unique(model.labels_[order], return_index=True)
+        rest = np.delete(order, first)
+        indices = np.r_[order[first], rest[:SILHOUETTE_SAMPLE - len(first)]]
+        return float(silhouette_score(scaled[indices], model.labels_[indices]))
+
+
+@dataclass
+class Selection:
+    transform: StandardScaler | RobustScaler
+    scaled: np.ndarray
+    model: KMeans
+    sweep: list[dict]
+    warnings: list[str]
+
+
+def fit_selection(cleaned, k, scaler, seed):
+    """Fit one specified k, or score the feasible candidates and retain the recommendation."""
     transform = StandardScaler() if scaler == "standard" else RobustScaler()
     scaled = np.ascontiguousarray(transform.fit_transform(cleaned))
     upper = min(10, len(cleaned) - 1, len(np.unique(scaled, axis=0)))
@@ -28,25 +62,46 @@ def fit_selection(cleaned, k, scaler, seed, *, full_sweep):
     if k is not None and not 2 <= k <= upper:
         raise ValueError(f"Choose k from 2 to {upper} for these {len(cleaned)} usable rows.")
 
-    if not full_sweep and k is not None:
-        return transform, scaled, fit_kmeans(scaled, k, seed), k, []
+    warnings = []
+    if upper < 10:
+        warnings.append(f"The usable rows and distinct feature vectors limit the sweep to k={upper}.")
+    if len(scaled) > SILHOUETTE_SAMPLE:
+        warnings.append(f"Silhouette uses a fixed-seed sample of {SILHOUETTE_SAMPLE:,} of "
+                        f"{len(scaled):,} usable rows. Fits and inertia use all usable rows.")
+    if k is not None:
+        return Selection(transform, scaled, fit_kmeans(scaled, k, seed), [], warnings)
 
     sweep = []
     models = {}
     for count in range(2, upper + 1):
-        scores = []
-        for offset in range(10 if full_sweep else 1):
-            model = fit_kmeans(scaled, count, (seed + offset) % 2**32)
-            scores.append(float(silhouette_score(scaled, model.labels_)))
-            if offset == 0:
-                models[count] = model
-        sweep.append(dict(k=count, inertia=float(models[count].inertia_), silhouette=scores[0],
-                          stability=dict(silhouette_mean=float(np.mean(scores)),
-                                         silhouette_std=float(np.std(scores)))))
+        model = fit_kmeans(scaled, count, seed)
+        models[count] = model
+        sweep.append(dict(k=count, inertia=float(model.inertia_), silhouette=score_model(scaled, model)))
+    return Selection(transform, scaled, models[recommend_k(sweep)], sweep, warnings)
 
-    recommended = recommend_k(sweep)
-    chosen = recommended if k is None else k
-    return transform, scaled, models[chosen], recommended, sweep
+
+def selection_metrics(selection, seed, include_stability):
+    """Reuse the base score and count its seed exactly once in the ten-seed summary."""
+    model = selection.model
+    if selection.sweep:
+        base = next(row["silhouette"] for row in selection.sweep if row["k"] == model.n_clusters)
+    else:
+        base = score_model(selection.scaled, model)
+    stability = None
+    if include_stability:
+        scores = [base]
+        for offset in range(1, 10):
+            other = fit_kmeans(selection.scaled, model.n_clusters, (seed + offset) % 2**32)
+            scores.append(score_model(selection.scaled, other))
+        stability = dict(silhouette_mean=float(np.mean(scores)), silhouette_std=float(np.std(scores)))
+    return dict(inertia=float(model.inertia_), silhouette=base), stability
+
+
+def sweep_features(cleaned, scaler, seed):
+    selection = fit_selection(cleaned, None, scaler, seed)
+    _, stability = selection_metrics(selection, seed, include_stability=True)
+    return dict(k_sweep=selection.sweep, k_recommended=selection.model.n_clusters,
+                stability=stability, warnings=selection.warnings)
 
 
 def cluster_profiles(cleaned, categories, transform, model):
@@ -67,25 +122,25 @@ def cluster_profiles(cleaned, categories, transform, model):
 
 
 def analyze_features(cleaned: pd.DataFrame, k: int | None = None, scaler: str = "standard",
-                     seed: int = 42, categories: dict | None = None) -> dict:
+                     seed: int = 42, categories: dict | None = None, include_stability: bool = False) -> dict:
     categories = categories or {}
-    transform, scaled, model, recommended, sweep = fit_selection(cleaned, k, scaler, seed, full_sweep=True)
+    selection = fit_selection(cleaned, k, scaler, seed)
+    transform, scaled, model = selection.transform, selection.scaled, selection.model
     chosen = model.n_clusters
-    upper = sweep[-1]["k"]
-    row = sweep[chosen - 2]
+    metrics, stability = selection_metrics(selection, seed, k is None or include_stability)
     projection = PCA(n_components=2, random_state=seed)
     coords = projection.fit_transform(scaled)
     points = [dict(pc1=float(x), pc2=float(y), cluster=int(label))
               for (x, y), label in zip(coords, model.labels_)]
     clusters = cluster_profiles(cleaned, categories, transform, model)
     bundle = build_bundle(cleaned, categories, scaler, transform, model, [c["persona"] for c in clusters])
-    warnings = [] if upper == 10 else [f"The usable rows and distinct feature vectors limit the sweep to k={upper}."]
+    warnings = selection.warnings
     for c in clusters:
         if c["share"] < 0.05:
             warnings.append(f"{c['persona']} contains {c['size']} of {len(cleaned)} rows (under 5%).")
-    return dict(model_bundle=bundle.model_dump(), k=chosen, k_recommended=recommended, features=list(cleaned.columns),
-                metrics=dict(inertia=row["inertia"], silhouette=row["silhouette"]),
-                stability=row["stability"], k_sweep=sweep, points=points, clusters=clusters,
+    return dict(model_bundle=bundle.model_dump(), k=chosen, k_recommended=chosen if k is None else None, features=list(cleaned.columns),
+                metrics=metrics,
+                stability=stability, k_sweep=selection.sweep, points=points, clusters=clusters,
                 pca_explained_variance=projection.explained_variance_ratio_.tolist(), warnings=warnings)
 
 
