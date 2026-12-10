@@ -97,7 +97,10 @@ def prepare_features(values: pd.DataFrame, numeric_names: list[str], missing: st
     return cleaned, categories, imputed
 
 
-def validate(data: pd.DataFrame, features: list[str] | None = None, missing: str = "drop") -> dict:
+def prepare_dataset(
+    data: pd.DataFrame, features: list[str] | None = None, missing: str = "drop",
+    categorical_columns: list[str] | None = None,
+) -> tuple[dict, pd.DataFrame]:
     """Profile all columns and evaluate eligibility on the cleaned feature selection."""
     if missing not in {"drop", "median"}:
         raise ValueError("Choose drop or median for missing values.")
@@ -118,6 +121,8 @@ def validate(data: pd.DataFrame, features: list[str] | None = None, missing: str
         numeric = name in [mapping[key] for key in ("age", "income", "spending")] or (
             observed > 0 and numbers.count() > observed / 2
         )
+        if categorical_columns and name in categorical_columns:
+            numeric = False
         series = numbers if numeric else labels
         unique = int(series.nunique())
         tokens = words(name).split()
@@ -173,10 +178,18 @@ def validate(data: pd.DataFrame, features: list[str] | None = None, missing: str
     outlier_rows = int(any_outlier.sum())
     if outlier_rows:
         issues.append(f"Found {outlier_rows} rows with IQR outliers. RobustScaler is available.")
-    return dict(
+    report = dict(
         valid=bool(sufficient_features and len(cleaned) >= MIN_ROWS), row_count=len(data),
         columns=columns, suggested_mapping=mapping, issues=issues, features=selected,
         usable_rows=len(cleaned), dropped_rows=dropped, imputed_values=imputed,
         categories=categories, duplicate_rows=duplicates, outlier_rows=outlier_rows,
         scaler_options=["standard", "robust"], preview=data.head(10).to_dict("records"),
     )
+    return report, cleaned
+
+
+def validate(data: pd.DataFrame, features: list[str] | None = None, missing: str = "drop",
+             categorical_columns: list[str] | None = None) -> dict:
+    """Return the intake report for the same feature matrix used by analysis."""
+    report, _ = prepare_dataset(data, features, missing, categorical_columns)
+    return report
