@@ -14,11 +14,12 @@ Read this whole file before touching code. Then execute **one phase at a time**.
 3. Work in small commits (`phase-1: extract preprocessing`, etc.).
 4. At the end of every phase: run the tests, then **stop and report**: what changed, test results, anything that deviated from this plan, open questions.
 5. Never silently change ML behaviour (features, scaling, k range, seeds). Every ML decision must be backed by a number from the code, and must be written into `docs/decisions.md` with the numbers.
-6. **Never claim in code, UI text, README or comments that**: 5 models were compared, RMSE was used, or "accuracy" was measured. The project uses **one model (K-Means)**, unsupervised, with no labels. Quality is measured with silhouette, Davies-Bouldin, Calinski-Harabasz and stability. (Phase 3 adds a small, clearly labelled *benchmark* against other algorithms; that is new work, not history.)
+6. **Never claim in code, UI text, README or comments that**: 5 models were compared, RMSE was used, or "accuracy" was measured. The project uses **one model (K-Means)**, unsupervised, with no labels. Quality is measured with the elbow (inertia) curve, the silhouette score, and the stability of the silhouette across random seeds. (Phase 3 adds one small, clearly labelled *benchmark* against DBSCAN; that is new work, not history.)
 7. Check current official docs (Vercel, Next.js, FastAPI, scikit-learn) before relying on any platform limit or API from memory. Record what you verified in `docs/decisions.md`.
 8. Pin every dependency version.
 9. Do not log, store or persist uploaded customer data. Process in memory only.
 10. **All work happens on the Git branch `V2`.** Before anything else run `git status`, then `git checkout -b V2` (or `git checkout V2` if it exists) and confirm with `git branch --show-current`. Never commit to or force-push `main`. Push with `git push -u origin V2`. `main` keeps the original Streamlit version, so the live Streamlit app is not affected. Merging `V2` into `main` happens only when the owner explicitly approves, after Phase 5b.
+11. **Stay within what the team has learned:** K-Means, the elbow method, the silhouette score and, as the only benchmark, DBSCAN. Do NOT add other algorithms or metrics (GMM, Ward/Agglomerative, Davies-Bouldin, Calinski-Harabasz, Adjusted Rand Index, etc.), even as optional extras, unless the owner asks. Every number shown in the app or docs must be explainable with those concepts.
 
 ---
 
@@ -44,7 +45,7 @@ Read this whole file before touching code. Then execute **one phase at a time**.
 2. Column names are hard-coded (`"Gender"`, `"Annual Income (k$)"`, `"Spending Score (1-100)"`). Different headers crash the app. No validation.
 3. Gender via `LabelEncoder` (alphabetical), while the predict page hard-codes `Male=1`. Works by coincidence. Gender is also scaled like a continuous feature and may dominate distances.
 4. K-Means, PCA and the elbow loop are recomputed on every Streamlit rerun (no caching).
-5. k slider and elbow stop at 6; silhouette only for the chosen k; no other metrics; no stability check.
+5. k slider and elbow stop at 6; silhouette only for the chosen k; no stability check.
 6. Prediction slider ranges are fixed (18-70, 10-140) regardless of data.
 7. Fragile CSS (auto-generated class names), empty widget label, one 451-line file, no tests, unpinned requirements.
 8. No handling of missing values, duplicates, outliers, huge or malformed uploads.
@@ -67,7 +68,7 @@ IML-PROJECT/
 │   │   ├── schema.py           # column detection, validation, mapping
 │   │   ├── preprocessing.py    # cleaning, encoding, scaling
 │   │   ├── clustering.py       # fit KMeans, assign, PCA projection
-│   │   ├── evaluation.py       # metrics, k sweep, stability, benchmark
+│   │   ├── evaluation.py       # elbow/silhouette k sweep, seed stability, DBSCAN benchmark
 │   │   ├── personas.py         # data-driven persona naming
 │   │   └── bundle.py           # build/apply the portable model bundle
 │   └── tests/
@@ -81,9 +82,9 @@ IML-PROJECT/
 - `POST /api/validate` (multipart: `file`) returns row count, per-column dtype/missing/unique counts, `suggested_mapping` (income, spending, age, gender), a list of `issues`, and a 10-row preview.
 - `POST /api/analyze` (multipart: `file` + `config` JSON: `features[]`, `categorical_columns[]`, `k` or `null` for auto, `scaler: "standard"|"robust"`, `seed`) returns:
   - `k`, `k_recommended`
-  - `metrics {silhouette, davies_bouldin, calinski_harabasz}`
-  - `k_sweep[]` (k from 2 to 10: inertia, silhouette, DB, CH)
-  - `stability {ari_mean, ari_min}`
+  - `metrics {silhouette, inertia}`
+  - `k_sweep[]` (k from 2 to 10: inertia, silhouette)
+  - `stability {silhouette_mean, silhouette_std}` (across 10 random seeds)
   - `clusters[]` (id, size, share, raw centroid, z-score centroid, persona name and description)
   - `points[]` (pc1, pc2, cluster), `pca_explained_variance`
   - `model_bundle`, `warnings[]`
@@ -121,14 +122,14 @@ Tasks
 
 Done when: tests cover malformed CSV, missing headers, mixed-case gender, ID column, empty file, oversized file, all-NaN column, and the default dataset passes cleanly.
 
-## Phase 3: Clustering quality and k selection (reasoning: HIGH)
+## Phase 3: Clustering quality and k selection (reasoning: medium)
 
 Tasks
-1. `evaluation.py`: k sweep for k = 2..10 with inertia, silhouette, Davies-Bouldin, Calinski-Harabasz.
+1. `evaluation.py`: k sweep for k = 2..10 with inertia (elbow) and silhouette.
 2. `k_recommended`: choose by silhouette, with a documented tie-break (prefer the smaller k when silhouettes are within 0.02). Show it as a recommendation, never force it.
-3. Stability: refit K-Means with 10 different seeds, report mean/min Adjusted Rand Index against the seed-42 solution.
+3. Stability: refit K-Means at the chosen k with 10 different random seeds and report the mean and standard deviation of the silhouette score. This uses only the silhouette, and shows whether the result depends on the random starting centroids. With only 100 rows in the default dataset, treat small differences between k values as noise.
 4. Feature-subset study on the default dataset: {Income, Spending}, {Age, Income, Spending}, {Gender, Age, Income, Spending}. Record all metrics in `docs/decisions.md` and pick the default feature set **by the numbers**. Keep Age/Gender as user-selectable toggles. State plainly in the decision note that gender, when included, is a scaled 0/1 feature and may dominate distances.
-5. Optional benchmark (clearly labelled "benchmark, not part of the original project"): compare K-Means vs Gaussian Mixture vs Agglomerative (Ward) vs DBSCAN on the chosen features using the same three metrics. Report results honestly, including if K-Means is not the best. DBSCAN's noise points must be handled in metric computation.
+5. Optional benchmark (clearly labelled "benchmark, not part of the original project"): compare K-Means vs **DBSCAN only** on the chosen features using the silhouette score. Tune DBSCAN with a small grid of `eps` and `min_samples` (list every setting tried and its silhouette, number of clusters and noise fraction). Exclude noise points (label -1) when computing the silhouette and report the noise fraction; if DBSCAN finds fewer than 2 clusters, report that it produced no valid silhouette. Report results honestly, including if K-Means is not the best. In `decisions.md`, also note that silhouette favours compact, round clusters, so it is biased towards K-Means in this comparison.
 6. Implement `POST /api/analyze` (without personas yet; use placeholder labels "Cluster N").
 
 Done when: tests check metric values on the default dataset against stored expectations (with tolerance), sweep length, deterministic output for a fixed seed, and graceful behaviour when k > n_samples.
@@ -148,7 +149,7 @@ Done when: tests prove personas change correctly when cluster IDs are permuted (
 
 **5a: Frontend**
 1. Next.js + TypeScript + Tailwind + Recharts. Tailwind theme tokens from the palette in section 1.
-2. Pages (sidebar navigation, as in the current app): **Home**, **Dataset** (upload → validate → column mapping → preview + statistics), **Results** (k selector 2-10 with recommended-k badge, elbow + silhouette-per-k charts, PCA scatter, cluster table with personas, metrics cards, stability, download CSV), **Predict** (sliders built from `feature_ranges`, shows cluster, persona, distances, separation score).
+2. Pages (sidebar navigation, as in the current app): **Home**, **Dataset** (upload → validate → column mapping → preview + statistics), **Results** (k selector 2-10 with recommended-k badge, elbow + silhouette-per-k charts, PCA scatter, cluster table with personas, silhouette card, seed-stability, download CSV), **Predict** (sliders built from `feature_ranges`, shows cluster, persona, distances, separation score).
 3. Keep the file and the latest `model_bundle` in client state; debounce k changes before re-calling `/api/analyze`.
 4. Loading, empty and error states for every request. Labelled form controls, keyboard navigation, sufficient colour contrast. Responsive down to phone width.
 5. Add a privacy note: uploaded data is processed in memory and not stored.
