@@ -54,7 +54,7 @@ Upload a CSV from the sidebar. It needs these columns, spelled exactly like this
 
 `Gender`, `Age`, `Annual Income (k$)`, `Spending Score (1-100)`
 
-## Phase 1 backend
+## Backend
 
 From the repository root, in a virtual environment (tested with Python 3.14):
 
@@ -64,7 +64,29 @@ pytest -q
 uvicorn backend.app:app
 ```
 
-The only application endpoint is `GET /api/health` (returns `{"status":"ok"}`). The dashboard above still runs independently.
+`GET /api/health` returns `{"status":"ok"}`. To validate a customer CSV locally, run
+
+```bash
+curl -F 'file=@backend/data/default_dataset.csv' http://localhost:8000/api/validate
+```
+
+The response includes a 10-row preview, column statistics, suggested header mappings, cleaning counts and a `valid` flag. Repeat the optional `features` query parameter to select columns. Use `missing=median` to fill missing numeric values. The default drops rows with incomplete selected features. The Streamlit dashboard runs independently.
+
+To run the K-Means sweep with the measured default features and recommended k, run
+
+```bash
+curl -F 'file=@backend/data/default_dataset.csv' -F 'config={}' http://localhost:8000/api/analyze
+```
+
+Supply `features` in the JSON config to include age or gender, and `k` to choose a cluster count. Each sweep entry includes inertia, silhouette and ten-seed silhouette stability. See the subset study and DBSCAN benchmark in the [decision record](docs/decisions.md).
+
+The analysis response includes a centroid-based persona and a description with cluster averages. Its warnings identify any segment containing fewer than 5% of usable rows.
+
+`POST /api/predict` accepts a JSON object with the returned `model_bundle` and a `customer` containing the selected features. Use numeric values and the original category labels. The result includes the persona, cluster ID, distances in cluster-ID order, and separation from the second-closest centroid. Separation is a relative distance gap, not a probability.
+
+`POST /api/export` accepts the same multipart file and config as analysis. It returns a CSV of retained source rows with `cluster` and `persona` columns in source order.
+
+DBSCAN’s 0.875 silhouette uses only 18 non-noise customers, so it is not comparable to K-Means’ 0.444 across all 100 customers. The fairer comparison uses DBSCAN settings that cluster 96–98 customers, where its silhouette is 0.22–0.23.
 
 - [Legacy dashboard and original dataset](legacy/)
 - [Framework-independent preprocessing, clustering and PCA](backend/core/)
