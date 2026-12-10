@@ -107,6 +107,9 @@ def prepare_dataset(
     if features is not None and set(features).difference(data.columns):
         raise ValueError("Select feature names from the CSV header.")
 
+    if categorical_columns and set(categorical_columns).difference(data.columns if features is None else features):
+        raise ValueError("Categorical columns must belong to the feature selection.")
+
     mapping = suggest_mapping(list(data.columns))
     issues = []
     columns = {}

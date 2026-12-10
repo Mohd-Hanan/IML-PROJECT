@@ -72,6 +72,14 @@ curl -F 'file=@backend/data/default_dataset.csv' http://localhost:8000/api/valid
 
 The response includes a 10-row preview, column statistics, suggested header mappings, cleaning counts and a `valid` flag. Repeat the optional `features` query parameter to select columns. Use `missing=median` to fill missing numeric values. The default drops rows with incomplete selected features. The Streamlit dashboard runs independently.
 
+To run the K-Means sweep with the measured default features and recommended k, run
+
+```bash
+curl -F 'file=@backend/data/default_dataset.csv' -F 'config={}' http://localhost:8000/api/analyze
+```
+
+Supply `features` in the JSON config to include age or gender, and `k` to choose a cluster count. Each sweep entry includes inertia, silhouette and ten-seed silhouette stability. See the subset study and DBSCAN benchmark in the [decision record](docs/decisions.md).
+
 - [Legacy dashboard and original dataset](legacy/)
 - [Framework-independent preprocessing, clustering and PCA](backend/core/)
 - [Backend default dataset](backend/data/default_dataset.csv)
