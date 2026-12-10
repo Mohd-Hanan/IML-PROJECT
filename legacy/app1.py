@@ -16,7 +16,7 @@ from sklearn.metrics import silhouette_score
 NUMERIC_COLS = ["Age", "Annual Income (k$)", "Spending Score (1-100)"]
 REQUIRED_COLS = ["Gender"] + NUMERIC_COLS
 K_RANGE = list(range(2, 7))
-DEFAULT_CSV = "dataset.csv"
+DEFAULT_CSV = os.path.join(os.path.dirname(__file__), "dataset.csv")
 
 # (income level, spending level) -> (emoji, segment name, marketing idea)
 SEGMENTS = {
