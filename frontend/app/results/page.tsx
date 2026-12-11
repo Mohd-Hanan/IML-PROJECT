@@ -13,8 +13,11 @@ import {
   Tooltip,
   ScatterChart,
   Scatter,
+  ReferenceDot,
+  ZAxis,
 } from "recharts";
-import { api, type Sweep } from "@/lib/api";
+import { api, type Analysis, type Sweep } from "@/lib/api";
+import { plotAxes } from "@/lib/presentation";
 import { useSession } from "@/lib/session";
 
 const colors = [
@@ -37,10 +40,16 @@ const tip = {
 function Curve({
   data,
   metric,
+  selected,
+  recommended,
 }: {
   data: Sweep["k_sweep"];
   metric: "inertia" | "silhouette";
+  selected: number | undefined;
+  recommended: number;
 }) {
+  const picked = data.find((row) => row.k === selected);
+  const best = data.find((row) => row.k === recommended);
   return (
     <div className="panel chart">
       <h3>{metric === "inertia" ? "Elbow curve" : "Silhouette by k"}</h3>
@@ -58,7 +67,11 @@ function Curve({
               offset: -14,
             }}
           />
-          <YAxis width={48} domain={["auto", "auto"]} />
+          <YAxis
+            width={48}
+            domain={metric === "silhouette" ? [0, 1] : ["auto", "auto"]}
+            allowDataOverflow={metric === "silhouette"}
+          />
           <Tooltip contentStyle={tip} />
           <Line
             type="linear"
@@ -67,8 +80,31 @@ function Curve({
             strokeWidth={2}
             isAnimationActive={false}
           />
+          {picked && (
+            <ReferenceDot
+              x={picked.k}
+              y={picked[metric]}
+              r={9}
+              fill="none"
+              stroke={colors[0]}
+              strokeWidth={2}
+            />
+          )}
+          {best && (
+            <ReferenceDot
+              x={best.k}
+              y={best[metric]}
+              r={4}
+              fill="#fff"
+              stroke="#0B0C10"
+            />
+          )}
         </LineChart>
       </ResponsiveContainer>
+      <p className="chart-key">
+        <span>◎ Selected k={selected}</span>
+        <span>● Recommended k={recommended}</span>
+      </p>
     </div>
   );
 }
@@ -98,15 +134,14 @@ export default function Results() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setDownload({ busy: false, error: "" });
-    } catch (e) {
-      setDownload({
-        busy: false,
-        error: abort.signal.aborted
-          ? ""
-          : e instanceof Error
-            ? e.message
-            : "Download failed.",
-      });
+    } catch {
+      if (!abort.signal.aborted)
+        setDownload({
+          busy: false,
+          error: "The CSV could not be downloaded. Try again.",
+        });
+    } finally {
+      if (abort.signal.aborted) setDownload({ busy: false, error: "" });
     }
   }
   return (
@@ -143,7 +178,14 @@ export default function Results() {
         </p>
       )}
       {s.sweep.loading && <p role="status">Comparing cluster counts…</p>}
-      {s.sweep.error && <p role="alert">{s.sweep.error}</p>}
+      {s.sweep.error && (
+        <div className="notice">
+          <p role="alert">{s.sweep.error}</p>
+          <button className="secondary" onClick={s.sweep.retry}>
+            Try again
+          </button>
+        </div>
+      )}
       {sweep && (
         <>
           <section className="panel">
@@ -161,17 +203,39 @@ export default function Results() {
               type="range"
               min={2}
               max={sweep.k_sweep.at(-1)?.k ?? 10}
+              step={1}
+              list="cluster-ticks"
               value={s.k}
               onChange={(e) => s.setChoice(Number(e.target.value))}
             />
+            <datalist id="cluster-ticks">
+              {sweep.k_sweep.map(({ k }) => (
+                <option value={k} key={k} />
+              ))}
+            </datalist>
+            <div className="range-ticks" aria-hidden="true">
+              {sweep.k_sweep.map(({ k }) => (
+                <span key={k}>{k}</span>
+              ))}
+            </div>
             <p>
               Nearby k values may be near-ties on silhouette. Choose the k whose
               personas are most useful for your dataset.
             </p>
           </section>
           <div className="tiles">
-            <Curve data={sweep.k_sweep} metric="inertia" />
-            <Curve data={sweep.k_sweep} metric="silhouette" />
+            <Curve
+              data={sweep.k_sweep}
+              metric="inertia"
+              selected={s.k}
+              recommended={sweep.k_recommended}
+            />
+            <Curve
+              data={sweep.k_sweep}
+              metric="silhouette"
+              selected={s.k}
+              recommended={sweep.k_recommended}
+            />
           </div>
           <div className="tiles metrics">
             <div className="panel">
@@ -195,7 +259,14 @@ export default function Results() {
         </>
       )}
       {s.analysis.loading && <p role="status">Fitting customer segments…</p>}
-      {s.analysis.error && <p role="alert">{s.analysis.error}</p>}
+      {s.analysis.error && (
+        <div className="notice">
+          <p role="alert">{s.analysis.error}</p>
+          <button className="secondary" onClick={s.analysis.retry}>
+            Try again
+          </button>
+        </div>
+      )}
       {Array.from(
         new Set([...(sweep?.warnings ?? []), ...(result?.warnings ?? [])]),
       ).map((w) => (
@@ -205,46 +276,7 @@ export default function Results() {
       ))}
       {result && (
         <>
-          <section className="panel chart">
-            <h2>Customer projection</h2>
-            <p>
-              PCA view of {result.points.length.toLocaleString()} customers,
-              colored by segment.
-            </p>
-            <ResponsiveContainer width="100%" height={310}>
-              <ScatterChart
-                margin={{ top: 18, left: 0, right: 24, bottom: 16 }}
-              >
-                <CartesianGrid stroke="#34414a" strokeDasharray="3 5" />
-                <XAxis
-                  type="number"
-                  dataKey="pc1"
-                  name="PC1"
-                  label={{
-                    value: "PC1",
-                    position: "insideBottom",
-                    offset: -12,
-                  }}
-                />
-                <YAxis
-                  type="number"
-                  dataKey="pc2"
-                  name="PC2"
-                  label={{ value: "PC2", angle: -90, position: "insideLeft" }}
-                />
-                <Tooltip contentStyle={tip} />
-                {result.clusters.map((c) => (
-                  <Scatter
-                    key={c.id}
-                    name={c.persona}
-                    data={result.points.filter((p) => p.cluster === c.id)}
-                    fill={colors[c.id]}
-                    isAnimationActive={false}
-                  />
-                ))}
-              </ScatterChart>
-            </ResponsiveContainer>
-          </section>
+          <CustomerPlot result={result} />
           <section className="panel">
             <div className="spread">
               <h2>Cluster profiles</h2>
@@ -290,5 +322,88 @@ export default function Results() {
         </>
       )}
     </>
+  );
+}
+
+function CustomerPlot({ result }: { result: Analysis }) {
+  const direct = result.features.length === 2;
+  const [xLabel, yLabel] = plotAxes(result);
+  const axes = (row: Record<string, number>) => ({
+    x: row[result.features[0]],
+    y: row[result.features[1]],
+  });
+  return (
+    <section
+      className="panel chart"
+      aria-label={direct ? "Selected feature scatter plot" : "PCA scatter plot"}
+    >
+      <h2>
+        {direct ? "Customers by selected features" : "Customer projection"}
+      </h2>
+      <p>
+        {result.points.length.toLocaleString()} customers · X: {xLabel} · Y:{" "}
+        {yLabel}
+      </p>
+      <ul className="chart-key" aria-label="Cluster colors">
+        {result.clusters.map((c) => (
+          <li key={c.id}>
+            <span className="dot" style={{ backgroundColor: colors[c.id] }} />
+            {c.persona}
+          </li>
+        ))}
+        {direct && <li>◆ Cluster centre</li>}
+      </ul>
+      <ResponsiveContainer width="100%" height={310}>
+        <ScatterChart margin={{ top: 12, left: 0, right: 14, bottom: 3 }}>
+          <CartesianGrid stroke="#34414a" strokeDasharray="3 5" />
+          <XAxis
+            type="number"
+            dataKey="x"
+            name={xLabel}
+            domain={["auto", "auto"]}
+          />
+          <YAxis
+            width={45}
+            type="number"
+            dataKey="y"
+            name={yLabel}
+            domain={["auto", "auto"]}
+          />
+          <ZAxis dataKey="size" range={[28, 130]} domain={[0, 1]} />
+          <Tooltip contentStyle={tip} />
+          {result.clusters.map((c) => (
+            <Scatter
+              key={c.id}
+              name={c.persona}
+              fill={colors[c.id]}
+              isAnimationActive={false}
+              data={result.points
+                .filter((p) => p.cluster === c.id)
+                .map((p) =>
+                  direct
+                    ? { x: p.values[0], y: p.values[1], size: 0 }
+                    : { x: p.pc1, y: p.pc2, size: 0 },
+                )}
+            />
+          ))}
+          {direct &&
+            result.clusters.map((c) => (
+              <Scatter
+                key={c.id}
+                name={c.persona + " centre"}
+                shape="diamond"
+                fill={colors[c.id]}
+                stroke="#fff"
+                strokeWidth={2}
+                isAnimationActive={false}
+                data={[{ ...axes(c.raw_centroid), size: 1 }]}
+              />
+            ))}
+        </ScatterChart>
+      </ResponsiveContainer>
+      <p className="axis-caption">
+        {xLabel} (horizontal) · {yLabel} (vertical)
+      </p>
+    </section>
   );
 }

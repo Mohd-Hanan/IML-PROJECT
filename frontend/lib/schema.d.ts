@@ -252,6 +252,8 @@ export interface components {
             pc2: number;
             /** Cluster */
             cluster: number;
+            /** Values */
+            values: number[];
         };
         /** PredictionRequest */
         PredictionRequest: {
@@ -260,6 +262,19 @@ export interface components {
             customer: {
                 [key: string]: unknown;
             };
+        };
+        /** PredictionResult */
+        PredictionResult: {
+            /** Cluster */
+            cluster: number;
+            /** Persona */
+            persona: string;
+            /** Distances */
+            distances: number[];
+            /** Separation */
+            separation: number;
+            /** Warnings */
+            warnings: string[];
         };
         /** Stability */
         Stability: {
@@ -532,9 +547,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["PredictionResult"];
                 };
             };
             /** @description Validation Error */

@@ -1,8 +1,10 @@
+import { requestMessage } from "./presentation";
 import type { components } from "./schema";
 
 type Schemas = components["schemas"];
 export type Report = Schemas["ValidationReport"];
 export type Sweep = Schemas["SweepResult"];
+export type Prediction = Schemas["PredictionResult"];
 export type Analysis = Schemas["AnalysisResult"];
 export const roles = ["income", "spending", "age", "gender"] as const;
 export type Role = (typeof roles)[number];
@@ -14,22 +16,25 @@ export type Config = Pick<Options, "k"> & {
   >;
 };
 
-const base = (process.env.NEXT_PUBLIC_API_URL || "/api").replace(
-  /\/$/,
-  "",
-);
+const base = (process.env.NEXT_PUBLIC_API_URL || "/api").replace(/\/$/, "");
 
 async function request(path: string, options: RequestInit = {}) {
-  const response = await fetch(base + path, { ...options, cache: "no-store" });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(
-      typeof body.detail === "string"
-        ? body.detail
-        : `Request failed (${response.status}).`,
-    );
+  let response: Response;
+  try {
+    response = await fetch(base + path, { ...options, cache: "no-store" });
+  } catch {
+    throw new Error(requestMessage(path));
   }
+  if (!response.ok) throw new Error(requestMessage(path, response.status));
   return response;
+}
+
+async function readJson<T>(response: Response, path: string): Promise<T> {
+  try {
+    return await response.json();
+  } catch {
+    throw new Error(requestMessage(path));
+  }
 }
 
 function send(path: string, file: File, signal: AbortSignal, config?: Config) {
@@ -40,6 +45,21 @@ function send(path: string, file: File, signal: AbortSignal, config?: Config) {
 }
 
 export const api = {
+  async predict(
+    model_bundle: Analysis["model_bundle"],
+    customer: Record<string, string | number>,
+    signal: AbortSignal,
+  ): Promise<Prediction> {
+    return readJson(
+      await request("/predict", {
+        method: "POST",
+        signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model_bundle, customer }),
+      }),
+      "/predict",
+    );
+  },
   async sample(signal: AbortSignal) {
     const response = await request("/sample", { signal });
     return new File([await response.blob()], "default_dataset.csv", {
@@ -57,17 +77,20 @@ export const api = {
     config?.categorical_columns.forEach((f) =>
       params.append("categorical_columns", f),
     );
-    return (await send("/validate?" + params, file, signal)).json();
+    return readJson(
+      await send("/validate?" + params, file, signal),
+      "/validate",
+    );
   },
   async sweep(file: File, config: Config, signal: AbortSignal): Promise<Sweep> {
-    return (await send("/sweep", file, signal, config)).json();
+    return readJson(await send("/sweep", file, signal, config), "/sweep");
   },
   async analyze(
     file: File,
     config: Config,
     signal: AbortSignal,
   ): Promise<Analysis> {
-    return (await send("/analyze", file, signal, config)).json();
+    return readJson(await send("/analyze", file, signal, config), "/analyze");
   },
   async download(file: File, config: Config, signal: AbortSignal) {
     return (await send("/export", file, signal, config)).blob();

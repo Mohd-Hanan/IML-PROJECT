@@ -30,8 +30,10 @@ const message = (e: unknown) =>
   e instanceof Error ? e.message : "The request failed.";
 
 function useRequest<T>(load: Loader<T> | null, delay = 0) {
+  const [attempt, setAttempt] = useState(0);
   const [settled, setSettled] = useState<{
     load: Loader<T>;
+    attempt: number;
     data?: T;
     error?: string;
   } | null>(null);
@@ -41,20 +43,23 @@ function useRequest<T>(load: Loader<T> | null, delay = 0) {
     const timer = setTimeout(async () => {
       try {
         const data = await load(controller.signal);
-        if (!controller.signal.aborted) setSettled({ load, data });
+        if (!controller.signal.aborted) setSettled({ load, attempt, data });
       } catch (e) {
-        if (!controller.signal.aborted) setSettled({ load, error: message(e) });
+        if (!controller.signal.aborted)
+          setSettled({ load, attempt, error: message(e) });
       }
     }, delay);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [load, delay]);
-  const current = settled?.load === load ? settled : null;
+  }, [load, delay, attempt]);
+  const current =
+    settled?.load === load && settled?.attempt === attempt ? settled : null;
   return {
     data: current?.data,
     error: current?.error,
+    retry: () => setAttempt((previous) => previous + 1),
     loading: !!load && !current,
   };
 }
@@ -128,8 +133,12 @@ function useWorkspace() {
     [selection, config],
   );
   const validation = useRequest(validate);
-  const ready = !!config && !!validation.data?.valid &&
-    config.features.every((feature) => validation.data?.features.includes(feature));
+  const ready =
+    !!config &&
+    !!validation.data?.valid &&
+    config.features.every((feature) =>
+      validation.data?.features.includes(feature),
+    );
   const loadSweep = useMemo(
     () =>
       run && selection && config && ready

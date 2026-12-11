@@ -525,3 +525,86 @@ input[type="range"] {
     gap: 8px;
   }
 }
+
+.skip-link {
+  position: fixed;
+  z-index: 5;
+  top: 12px;
+  left: 12px;
+  transform: translateY(-200%);
+  background: var(--color-accent);
+  color: var(--color-canvas);
+  padding: 10px 16px;
+}
+.skip-link:focus {
+  transform: none;
+}
+.chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 0;
+  margin: 12px 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+.chart-key span:first-child {
+  color: var(--color-accent);
+}
+.range-ticks {
+  display: flex;
+  justify-content: space-between;
+  margin: 4px 6px 12px;
+}
+.range-ticks span {
+  display: grid;
+  justify-items: center;
+  font-size: 0.82rem;
+}
+.range-ticks span::before {
+  content: "";
+  height: 5px;
+  border-left: 1px solid currentColor;
+}
+.prediction-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  margin: 18px 0;
+}
+.prediction-fields label {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.prediction-fields input[type="number"],
+.prediction-fields select {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  margin: 5px 0 10px;
+  border: 1px solid #6b818c;
+  border-radius: 6px;
+  background: #121a20;
+}
+.prediction-fields p {
+  margin-top: 6px;
+}
+form.panel + section.panel {
+  margin-top: 18px;
+}
+header p,
+.upload h2,
+.axis-caption {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 420px) {
+  nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .prediction-fields,
+  .mapping {
+    grid-template-columns: 1fr;
+  }
+}

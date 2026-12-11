@@ -8,12 +8,14 @@ import {
   House,
   ScanLine,
   ShieldCheck,
+  Target,
 } from "lucide-react";
 
 const links = [
   { path: "/", label: "Home", icon: House },
   { path: "/dataset", label: "Dataset", icon: Database },
   { path: "/results", label: "Results", icon: ChartNoAxesCombined },
+  { path: "/predict", label: "Predict", icon: Target },
 ];
 export function Sidebar() {
   const pathname = usePathname();
@@ -31,7 +33,9 @@ export function Sidebar() {
           <Link
             key={path}
             href={path}
-            onClick={() => { if (path === "/results" && ready) setRun(true); }}
+            onClick={() => {
+              if (path === "/results" && ready) setRun(true);
+            }}
             aria-current={path === pathname ? "page" : undefined}
           >
             <Icon size={18} />

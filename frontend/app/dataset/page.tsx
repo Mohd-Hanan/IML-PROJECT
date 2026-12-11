@@ -3,6 +3,7 @@
 import { useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Database, FileSpreadsheet, Upload } from "lucide-react";
+import { excludedColumns } from "@/lib/presentation";
 import { roles } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
@@ -12,6 +13,7 @@ export default function Dataset() {
   const input = useRef<HTMLInputElement>(null);
   const selected = s.selection;
   const report = s.validation.data ?? selected?.profile;
+  const excluded = report ? excludedColumns(report) : [];
   return (
     <>
       <div className="crumb">
@@ -115,7 +117,14 @@ export default function Dataset() {
             {s.validation.loading && (
               <p role="status">Checking selected features…</p>
             )}
-            {s.validation.error && <p role="alert">{s.validation.error}</p>}
+            {s.validation.error && (
+              <div className="notice">
+                <p role="alert">{s.validation.error}</p>
+                <button className="secondary" onClick={s.validation.retry}>
+                  Try again
+                </button>
+              </div>
+            )}
             {report.row_count > 2000 && (
               <p className="notice">
                 Analysis can take up to a minute for datasets above 2,000 rows.
@@ -146,6 +155,15 @@ export default function Dataset() {
           </section>
           <section className="panel">
             <h2>Column statistics</h2>
+            {excluded.length > 0 && (
+              <ul aria-label="Excluded columns">
+                {excluded.map(({ name, reason }) => (
+                  <li key={name}>
+                    Excluded: {name} ({reason})
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="scroll">
               <table>
                 <thead>

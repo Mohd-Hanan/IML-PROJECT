@@ -13,11 +13,16 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
+        <a href="#main-content" className="skip-link">
+          Skip to content
+        </a>
         <Session>
           <div className="shell">
             <Sidebar />
             <div className="work">
-              <main>{children}</main>
+              <main id="main-content" tabIndex={-1}>
+                {children}
+              </main>
               <footer>
                 Developed by Hanan, Dilber, Dana, Abhayanth and Arya · IML
                 Project
