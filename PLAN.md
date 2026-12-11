@@ -88,6 +88,9 @@ IML-PROJECT/
   - `clusters[]` (id, size, share, raw centroid, z-score centroid, persona name and description)
   - `points[]` (pc1, pc2, cluster), `pca_explained_variance`
   - `model_bundle`, `warnings[]`
+- `POST /api/sweep` (same inputs as analyze, without `k`) returns `k_sweep[]`, `k_recommended` and `stability` for the recommended k. Slow-ish; the frontend calls it once per upload or feature change.
+- `POST /api/analyze` with an explicit `k` is the **fast path** used by the k slider: one fit, clusters, personas, points, bundle.
+- `GET /api/sample` returns the default dataset as CSV (so the frontend's "Use sample dataset" button needs no duplicate copy).
 - `POST /api/export` (same inputs as analyze) returns a CSV with the cluster and persona per row.
 - `POST /api/predict` (JSON: `model_bundle`, `customer`) returns cluster, persona, distance to every centroid, and a separation score. Define separation as `1 - d_nearest / d_second_nearest`, and document that it is NOT a probability.
 
@@ -145,11 +148,24 @@ Tasks
 
 Done when: tests prove personas change correctly when cluster IDs are permuted (same data, different seed → same persona names for the same groups), names are unique, predict matches `kmeans.predict` for the same customer, and unknown categories are rejected.
 
+## Phase 4b: Performance fix before the frontend (reasoning: medium)
+
+**Why:** Phase 4 measured about 1.5 s for 100 rows and 43-46 s for 5,000 rows on `/api/analyze`. That is too slow for a k slider, and the 10,000-row cap would be slower still (silhouette cost grows with the square of the row count).
+
+Tasks
+1. **Profile first, don't guess.** Report where the time goes for 100 and 5,000 rows (k sweep fits, silhouette calls, seed stability, PCA, cleaning).
+2. Split the work: `POST /api/sweep` (k sweep + recommended k + stability at the recommended k) and a fast `POST /api/analyze` with an explicit `k` (single fit, no sweep, no stability unless asked with `include_stability=true`). Keep `analyze` with `k=null` working by calling the sweep internally.
+3. For datasets above 2,000 rows, compute silhouette on a fixed-seed random sample (scikit-learn's `sample_size` option) and say so in `warnings[]`. For 2,000 rows or fewer, results must be **identical to today** so all parity tests still pass.
+4. Check the current Vercel Python function maximum duration for the plan we will use (docs, not memory), record it in `docs/decisions.md`, and make sure the slowest allowed request finishes in well under half of it. If it can't at 10,000 rows, lower the row cap and update validation, tests and README.
+5. Targets (adjust only with a recorded reason): `analyze` at fixed k on 5,000 rows under 2 s; `sweep` on 5,000 rows under 10 s; 100 rows under 1 s for both.
+
+Done when: all tests pass, the timing table (before/after) is in `docs/decisions.md`, and the slowest allowed request meets the budget.
+
 ## Phase 5: Frontend, deployment, docs (reasoning: medium; split into two sessions)
 
-**5a: Frontend**
+**5a: Frontend** (run as two sessions: **5a-i** = scaffold, API client with types generated from FastAPI's OpenAPI schema, Home, Dataset and Results pages; **5a-ii** = Predict page, error/loading polish, accessibility, responsive layout, frontend tests. In 5a-i, call the API through a base URL that defaults to relative `/api` with a Next.js dev rewrite to the local backend, so the same client works with or without CORS. Keep the uploaded file and results in memory only: no localStorage/sessionStorage for customer data. For datasets above 2,000 rows show a notice that analysis can take up to a minute.)
 1. Next.js + TypeScript + Tailwind + Recharts. Tailwind theme tokens from the palette in section 1.
-2. Pages (sidebar navigation, as in the current app): **Home**, **Dataset** (upload → validate → column mapping → preview + statistics), **Results** (k selector 2-10 with recommended-k badge, elbow + silhouette-per-k charts, PCA scatter, cluster table with personas, silhouette card, seed-stability, download CSV), **Predict** (sliders built from `feature_ranges`, shows cluster, persona, distances, separation score).
+2. Pages (sidebar navigation, as in the current app): **Home**, **Dataset** (upload → validate → column mapping → preview + statistics), **Results** (k selector 2-10 with recommended-k badge and a note that nearby k values may be near-ties on silhouette, so the user should pick the k whose personas are most useful, elbow + silhouette-per-k charts, PCA scatter, cluster table with personas, silhouette card, seed-stability, download CSV), **Predict** (sliders built from `feature_ranges`, shows cluster, persona, distances, separation score).
 3. Keep the file and the latest `model_bundle` in client state; debounce k changes before re-calling `/api/analyze`.
 4. Loading, empty and error states for every request. Labelled form controls, keyboard navigation, sufficient colour contrast. Responsive down to phone width.
 5. Add a privacy note: uploaded data is processed in memory and not stored.
