@@ -104,13 +104,13 @@ def sweep_features(cleaned, scaler, seed):
                 stability=stability, warnings=selection.warnings)
 
 
-def cluster_profiles(cleaned, categories, transform, model):
+def cluster_profiles(cleaned, categories, transform, model, mapping=None):
     centers = transform.inverse_transform(model.cluster_centers_)
     if isinstance(transform, StandardScaler):
         z_centers = model.cluster_centers_
     else:
         z_centers = StandardScaler().fit(cleaned.to_numpy()).transform(centers)
-    profiles = describe_centers(list(cleaned.columns), centers, z_centers, categories)
+    profiles = describe_centers(list(cleaned.columns), centers, z_centers, categories, mapping)
     clusters = []
     for label, size in enumerate(np.bincount(model.labels_, minlength=model.n_clusters)):
         name, description = profiles[label]
@@ -122,7 +122,8 @@ def cluster_profiles(cleaned, categories, transform, model):
 
 
 def analyze_features(cleaned: pd.DataFrame, k: int | None = None, scaler: str = "standard",
-                     seed: int = 42, categories: dict | None = None, include_stability: bool = False) -> dict:
+                     seed: int = 42, categories: dict | None = None, include_stability: bool = False,
+                     mapping: dict | None = None) -> dict:
     categories = categories or {}
     selection = fit_selection(cleaned, k, scaler, seed)
     transform, scaled, model = selection.transform, selection.scaled, selection.model
@@ -132,7 +133,7 @@ def analyze_features(cleaned: pd.DataFrame, k: int | None = None, scaler: str = 
     coords = projection.fit_transform(scaled)
     points = [dict(pc1=float(x), pc2=float(y), cluster=int(label))
               for (x, y), label in zip(coords, model.labels_)]
-    clusters = cluster_profiles(cleaned, categories, transform, model)
+    clusters = cluster_profiles(cleaned, categories, transform, model, mapping)
     bundle = build_bundle(cleaned, categories, scaler, transform, model, [c["persona"] for c in clusters])
     warnings = selection.warnings
     for c in clusters:

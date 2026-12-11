@@ -13,9 +13,11 @@ FRIENDLY = {("High", "High"): "Premium", ("High", "Low"): "Careful high earners"
 
 
 def describe_centers(features: list[str], raw: np.ndarray, z: np.ndarray,
-                     categories: dict[str, list[str]]) -> list[tuple[str, str]]:
+                     categories: dict[str, list[str]], mapping: dict | None = None) -> list[tuple[str, str]]:
     """Return names and descriptions in center order, resolving ties by centroid values."""
     roles = suggest_mapping([f for f in features if f not in categories])
+    if mapping:
+        roles.update({role: f if f in features and f not in categories else None for role, f in mapping.items()})
     labels = {f: role for role, f in roles.items() if f is not None}
     groups = defaultdict(list)
     names, descriptions = [], []

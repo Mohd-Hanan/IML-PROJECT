@@ -1,19 +1,23 @@
 """Stateless API entry point."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
+from backend.api_models import AnalysisResult, SweepResult, ValidationReport
 from backend.core.bundle import ModelBundle, apply_bundle
 from backend.core.evaluation import analyze_features, cluster_profiles, fit_selection, sweep_features
 from backend.core.schema import MAX_FILE_BYTES, IntakeLimitError, prepare_dataset, read_csv, suggest_mapping, validate
 
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + 64_000
+
+RoleMapping = dict[Literal["income", "spending", "age", "gender"], str | None]
 
 app = FastAPI()
 
@@ -22,6 +26,16 @@ app = FastAPI()
 def health() -> dict[str, str]:
     """Report liveness without loading customer data or fitting a model."""
     return {"status": "ok"}
+
+
+class CsvResponse(Response):
+    media_type = "text/csv"
+
+
+@app.get("/api/sample", response_class=CsvResponse)
+def sample_dataset() -> Response:
+    path = Path(__file__).resolve().parent / "data" / "default_dataset.csv"
+    return CsvResponse(path.read_bytes())
 
 
 class MemoryFormParser(MultiPartParser):
@@ -69,21 +83,24 @@ async def csv_upload(request: Request, *, config_field: bool = False):
 def upload_schema(config_field: bool = False) -> dict:
     properties = {"file": {"type": "string", "format": "binary"}}
     if config_field:
-        properties["config"] = {"type": "string", "description": "Analysis options as a JSON object"}
+        properties["config"] = {"type": "string", "contentMediaType": "application/json",
+                                "contentSchema": AnalysisConfig.model_json_schema()}
     schema = {"type": "object", "required": list(properties), "properties": properties}
     return {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": schema}}}}
 
 
-@app.post("/api/validate", openapi_extra=upload_schema())
+@app.post("/api/validate", response_model=ValidationReport, openapi_extra=upload_schema())
 async def validate_upload(
     request: Request,
     features: Annotated[list[str] | None, Query()] = None,
     missing: Literal["drop", "median"] = "drop",
     categorical_columns: Annotated[list[str] | None, Query()] = None,
+    mapping: str | None = None,
 ) -> dict:
     """Validate a multipart CSV with optional repeated feature query parameters."""
     async with csv_upload(request) as (payload, _):
-        return await run_in_threadpool(lambda: validate(read_csv(payload), features, missing, categorical_columns))
+        roles = TypeAdapter(RoleMapping).validate_json(mapping) if mapping else None
+        return await run_in_threadpool(lambda: validate(read_csv(payload), features, missing, categorical_columns, roles))
 
 
 class AnalysisConfig(BaseModel):
@@ -95,16 +112,17 @@ class AnalysisConfig(BaseModel):
     seed: int = Field(default=42, ge=0, lt=2**32)
     k: int | None = None
     include_stability: bool = False
+    mapping: RoleMapping | None = None
 
 
 def prepare_csv(payload: bytes, config: AnalysisConfig):
     data = read_csv(payload)
     features = config.features
     if features is None:
-        roles = suggest_mapping(list(data.columns))
+        roles = suggest_mapping(list(data.columns)) | (config.mapping or {})
         if roles["income"] and roles["spending"]:
             features = [roles["income"], roles["spending"]]
-    report, cleaned = prepare_dataset(data, features, config.missing, config.categorical_columns)
+    report, cleaned = prepare_dataset(data, features, config.missing, config.categorical_columns, config.mapping)
     if not report["valid"]:
         raise ValueError(" ".join(report["issues"]))
     return data, report, cleaned
@@ -113,7 +131,7 @@ def prepare_csv(payload: bytes, config: AnalysisConfig):
 def analyze_csv(payload: bytes, config: AnalysisConfig) -> dict:
     _, report, cleaned = prepare_csv(payload, config)
     result = analyze_features(cleaned, config.k, config.scaler, config.seed, report["categories"],
-                              config.include_stability)
+                              config.include_stability, config.mapping)
     result["warnings"].extend(report["issues"])
     result["categories"] = report["categories"]
     return result
@@ -132,7 +150,7 @@ async def configured_upload(request: Request):
         yield payload, config
 
 
-@app.post("/api/analyze", openapi_extra=upload_schema(config_field=True))
+@app.post("/api/analyze", response_model=AnalysisResult, openapi_extra=upload_schema(config_field=True))
 async def analyze_upload(request: Request) -> dict:
     """Analyze a CSV using a JSON config supplied as a multipart text field."""
     async with configured_upload(request) as (payload, config):
@@ -148,7 +166,7 @@ def sweep_csv(payload: bytes, config: AnalysisConfig) -> dict:
     return result
 
 
-@app.post("/api/sweep", openapi_extra=upload_schema(config_field=True))
+@app.post("/api/sweep", response_model=SweepResult, openapi_extra=upload_schema(config_field=True))
 async def sweep_upload(request: Request) -> dict:
     """Recommend k and measure ten-seed stability at that k."""
     async with configured_upload(request) as (payload, config):
@@ -173,7 +191,7 @@ def export_csv(payload: bytes, config: AnalysisConfig) -> str:
     data, report, cleaned = prepare_csv(payload, config)
     selection = fit_selection(cleaned, config.k, config.scaler, config.seed)
     transform, model = selection.transform, selection.model
-    clusters = cluster_profiles(cleaned, report["categories"], transform, model)
+    clusters = cluster_profiles(cleaned, report["categories"], transform, model, config.mapping)
     rows = data.loc[cleaned.index].copy()
     for name, values in (("cluster", model.labels_), ("persona", [clusters[i]["persona"] for i in model.labels_])):
         if name in rows:
@@ -185,7 +203,7 @@ def export_csv(payload: bytes, config: AnalysisConfig) -> str:
     return rows.to_csv(index=False)
 
 
-@app.post("/api/export", openapi_extra=upload_schema(config_field=True), response_class=Response)
+@app.post("/api/export", openapi_extra=upload_schema(config_field=True), response_class=CsvResponse)
 async def export_upload(request: Request) -> Response:
     async with configured_upload(request) as (payload, config):
         csv = await run_in_threadpool(export_csv, payload, config)

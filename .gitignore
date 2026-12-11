@@ -1,3 +1,9 @@
 .venv/
 __pycache__/
 .pytest_cache/
+frontend/node_modules/
+frontend/.next/
+.env*
+.codex/
+.agents/
+.aws/

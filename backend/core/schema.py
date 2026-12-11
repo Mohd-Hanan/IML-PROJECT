@@ -99,7 +99,7 @@ def prepare_features(values: pd.DataFrame, numeric_names: list[str], missing: st
 
 def prepare_dataset(
     data: pd.DataFrame, features: list[str] | None = None, missing: str = "drop",
-    categorical_columns: list[str] | None = None,
+    categorical_columns: list[str] | None = None, mapping_override: dict | None = None,
 ) -> tuple[dict, pd.DataFrame]:
     """Profile all columns and evaluate eligibility on the cleaned feature selection."""
     if missing not in {"drop", "median"}:
@@ -111,6 +111,11 @@ def prepare_dataset(
         raise ValueError("Categorical columns must belong to the feature selection.")
 
     mapping = suggest_mapping(list(data.columns))
+    if mapping_override:
+        mapping.update(mapping_override)
+        assigned = [v for v in mapping.values() if v is not None]
+        if len(set(assigned)) != len(assigned) or set(assigned).difference(data.columns):
+            raise ValueError("Map each role to a distinct column in the CSV.")
     issues = []
     columns = {}
     eligible = []
@@ -192,7 +197,7 @@ def prepare_dataset(
 
 
 def validate(data: pd.DataFrame, features: list[str] | None = None, missing: str = "drop",
-             categorical_columns: list[str] | None = None) -> dict:
+             categorical_columns: list[str] | None = None, mapping: dict | None = None) -> dict:
     """Return the intake report for the same feature matrix used by analysis."""
-    report, _ = prepare_dataset(data, features, missing, categorical_columns)
+    report, _ = prepare_dataset(data, features, missing, categorical_columns, mapping)
     return report
