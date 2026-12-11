@@ -66,6 +66,7 @@ class Point(BaseModel):
     pc1: float
     pc2: float
     cluster: int
+    values: list[float]
 
 
 class AnalysisResult(BaseModel):
@@ -80,4 +81,12 @@ class AnalysisResult(BaseModel):
     pca_explained_variance: list[float]
     model_bundle: ModelBundle
     categories: dict[str, list[str]]
+    warnings: list[str]
+
+
+class PredictionResult(BaseModel):
+    cluster: int
+    persona: str
+    distances: list[float]
+    separation: float
     warnings: list[str]

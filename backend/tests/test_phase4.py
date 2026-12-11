@@ -22,6 +22,10 @@ def test_personas_follow_centroids(k):
     profiles = cluster_profiles(frame, {}, transform, model)
     expected = [(c["persona"], c["description"]) for c in profiles]
     assert len({name for name, _ in expected}) == k
+    for cluster in profiles:
+        assert cluster["description"] == " · ".join(
+            f"{feature}: {cluster['raw_centroid'][feature]:.1f}" for feature in frame
+        )
     order = np.roll(np.arange(k), 1)
     z = model.cluster_centers_[order]
     assert describe_centers(list(frame), transform.inverse_transform(z), z, {}) == [expected[i] for i in order]

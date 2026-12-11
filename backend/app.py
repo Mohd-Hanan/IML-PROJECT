@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from backend.api_models import AnalysisResult, SweepResult, ValidationReport
+from backend.api_models import AnalysisResult, PredictionResult, SweepResult, ValidationReport
 from backend.core.bundle import ModelBundle, apply_bundle
 from backend.core.evaluation import analyze_features, cluster_profiles, fit_selection, sweep_features
 from backend.core.schema import MAX_FILE_BYTES, IntakeLimitError, prepare_dataset, read_csv, suggest_mapping, validate
@@ -179,7 +179,7 @@ class PredictionRequest(BaseModel):
     customer: dict
 
 
-@app.post("/api/predict")
+@app.post("/api/predict", response_model=PredictionResult)
 def predict(request: PredictionRequest) -> dict:
     try:
         return apply_bundle(request.model_bundle, request.customer)

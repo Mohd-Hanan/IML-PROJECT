@@ -131,8 +131,8 @@ def analyze_features(cleaned: pd.DataFrame, k: int | None = None, scaler: str = 
     metrics, stability = selection_metrics(selection, seed, k is None or include_stability)
     projection = PCA(n_components=2, random_state=seed)
     coords = projection.fit_transform(scaled)
-    points = [dict(pc1=float(x), pc2=float(y), cluster=int(label))
-              for (x, y), label in zip(coords, model.labels_)]
+    points = [dict(pc1=float(x), pc2=float(y), cluster=int(label), values=values)
+              for (x, y), label, values in zip(coords, model.labels_, cleaned.to_numpy(dtype=float).tolist())]
     clusters = cluster_profiles(cleaned, categories, transform, model, mapping)
     bundle = build_bundle(cleaned, categories, scaler, transform, model, [c["persona"] for c in clusters])
     warnings = selection.warnings

@@ -50,14 +50,9 @@ def describe_centers(features: list[str], raw: np.ndarray, z: np.ndarray,
                 last = len(categories[f]) - 1
                 fraction = value if last else 1
                 facts.append(f"{fraction:.1%} {f}={categories[f][last]}")
-            elif f == "Annual Income (k$)":
-                facts.append(f"average annual income of ${value:.1f}k")
-            elif f == "Spending Score (1-100)":
-                facts.append(f"average spending score of {value:.1f}/100")
             else:
-                facts.append(f"average {f} of {value:.1f}")
-        description = ", ".join(facts)
-        descriptions.append(description[:1].upper() + description[1:] + ".")
+                facts.append(f"{f}: {value:.1f}")
+        descriptions.append(" · ".join(facts))
     for base, indices in groups.items():
         if len(indices) == 1:
             continue

@@ -88,3 +88,11 @@ def test_dbscan_grid():
     for actual, expected in zip(rows, EXPECTED["dbscan"], strict=True):
         assert actual == pytest.approx(expected)
     assert all(row["silhouette"] is None for row in dbscan_benchmark(np.zeros((20, 2))))
+
+
+@pytest.mark.anyio
+async def test_analysis_points_keep_pca_fields_and_include_feature_values(client):
+    result = (await analyze(client, {"k": 3})).json()
+    raw = read_csv(CSV)[result["features"]].astype(float)
+    assert all({"pc1", "pc2", "cluster", "values"} <= point.keys() for point in result["points"])
+    assert [point["values"] for point in result["points"]] == raw.to_numpy().tolist()
