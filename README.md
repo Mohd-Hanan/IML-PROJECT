@@ -72,13 +72,14 @@ curl -F 'file=@backend/data/default_dataset.csv' http://localhost:8000/api/valid
 
 The response includes a 10-row preview, column statistics, suggested header mappings, cleaning counts and a `valid` flag. Repeat the optional `features` query parameter to select columns. Use `missing=median` to fill missing numeric values. The default drops rows with incomplete selected features. The Streamlit dashboard runs independently.
 
-To run the K-Means sweep with the measured default features and recommended k, run
+Call `POST /api/sweep` once per upload or feature selection to get inertia and silhouette for each feasible k, the recommended k, and ten-seed silhouette stability at the recommendation. Send the same file and features to `POST /api/analyze` with an explicit k for a single-fit slider update.
 
 ```bash
-curl -F 'file=@backend/data/default_dataset.csv' -F 'config={}' http://localhost:8000/api/analyze
+curl -F 'file=@backend/data/default_dataset.csv' -F 'config={}' http://localhost:8000/api/sweep
+curl -F 'file=@backend/data/default_dataset.csv' -F 'config={"k":3}' http://localhost:8000/api/analyze
 ```
 
-Supply `features` in the JSON config to include age or gender, and `k` to choose a cluster count. Each sweep entry includes inertia, silhouette and ten-seed silhouette stability. See the subset study and DBSCAN benchmark in the [decision record](docs/decisions.md).
+An explicit k returns an empty `k_sweep` and null `k_recommended` and `stability`. Set `include_stability` to true in the JSON config to measure stability for that k. Omitting k or sending `"k": null` runs the sweep internally and returns the recommended model and stability together. Silhouette uses all usable rows up to 2,000 and a fixed-seed sample of 2,000 above that threshold. Each model is fitted on all usable rows. See the [decision record](docs/decisions.md).
 
 The analysis response includes a centroid-based persona and a description with cluster averages. Its warnings identify any segment containing fewer than 5% of usable rows.
 

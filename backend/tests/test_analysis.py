@@ -22,22 +22,24 @@ async def analyze(client, config, csv=CSV):
 @pytest.mark.anyio
 @pytest.mark.parametrize("n,recommended", [(2, 3), (3, 5), (4, 9)])
 async def test_measured_sweeps(client, n, recommended):
-    config = {} if n == 2 else {"features": COLUMNS[-n:], "k": 4}
+    config = {} if n == 2 else {"features": COLUMNS[-n:]}
     response = await analyze(client, config)
     assert response.status_code == 200, response.text
     result = response.json()
     assert result["features"] == COLUMNS[-n:]
-    assert result["k_recommended"] == recommended
-    chosen = config.get("k", recommended)
-    assert result["k"] == chosen
+    assert result["k_recommended"] == result["k"] == recommended
     sweep = result["k_sweep"]
     assert [row["k"] for row in sweep] == list(range(2, 11))
-    for row, expected in zip(sweep, EXPECTED["sweeps"][str(n)], strict=True):
+    expected_rows = EXPECTED["sweeps"][str(n)]
+    for row, expected in zip(sweep, expected_rows, strict=True):
         for metric in ("silhouette", "inertia"):
             assert row[metric] == pytest.approx(expected[metric], abs=1e-6)
-        assert row["stability"] == pytest.approx(expected["stability"], abs=1e-6)
-    assert result["stability"] == sweep[chosen - 2]["stability"]
-    assert result["metrics"]["silhouette"] == sweep[chosen - 2]["silhouette"]
+        # Stability for any candidate remains available on explicit request.
+        fixed = (await analyze(client, dict(config, k=row["k"], include_stability=True))).json()
+        assert fixed["stability"] == pytest.approx(expected["stability"], abs=1e-6)
+        assert fixed["metrics"]["silhouette"] == row["silhouette"]
+    assert result["stability"] == pytest.approx(expected_rows[recommended - 2]["stability"], abs=1e-6)
+    assert result["metrics"]["silhouette"] == sweep[recommended - 2]["silhouette"]
     assert len(result["points"]) == sum(c["size"] for c in result["clusters"]) == 100
     assert sum(c["share"] for c in result["clusters"]) == pytest.approx(1)
     if n == 2:

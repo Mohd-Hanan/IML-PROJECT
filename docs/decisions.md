@@ -113,3 +113,32 @@ Export retains the original fields of the rows used by the fit, including the so
 Two local in-process HTTP runs of the complete multipart endpoint took 1.51 s each on the 100-row default CSV (recommended k=3), and 46.15 s and 43.05 s on the same 5,000-row synthetic CSV (recommended k=4). Each run started with the default CSV and then submitted the synthetic CSV. Timings include intake, fitting, scoring and response serialization. They exclude network transit and deployment startup. The synthetic data used NumPy default_rng(42), 5,000 uniform income draws from 15 to 140 followed by 5,000 integer spending draws from 1 through 100. Both runs used the default analysis config and one OpenMP and OpenBLAS thread.
 
 A complete sweep uses 9 candidate values of k and 10 seeds, giving 90 fitted K-Means estimators with 10 initializations each. Analysis reuses the selected fit for assignments, persona descriptions and the bundle. Export with explicit k uses one estimator. Automatic export needs only the 9 base-seed fits used in the recommendation. Prediction fits zero estimators.
+
+## Phase 4b performance and API split
+
+The old slider request ran 90 K-Means fits and 90 full-data silhouettes, regardless of k. Before editing the implementation, we timed the existing analyze handler at k=3 with one OpenMP and one OpenBLAS thread. These disjoint wall-clock measurements used the bundled CSV and the Phase 4 synthetic data generator. The additional 81 seeds accounted for 1.117 s on the small dataset and 34.173 s on the large one.
+
+| Original handler, seconds | 100 rows | 5,000 rows |
+|---|---:|---:|
+| CSV intake and cleaning | 0.017 | 0.037 |
+| Nine base-seed K-Means fits | 0.132 | 0.312 |
+| Nine base-seed silhouettes | 0.016 | 3.725 |
+| Additional 81 stability fits | 0.972 | 2.914 |
+| Additional 81 stability silhouettes | 0.145 | 31.258 |
+| PCA | 0.001 | 0.001 |
+| Total including scaling, profiles and other work | 1.314 | 38.270 |
+
+A fixed-k analysis now fits once. Explicitly requesting stability uses 10 fits at that k. A full sweep with nine candidates takes 18 fits, scoring each base model and then the other nine seeds of the recommended model. Automatic analysis uses the same sweep and retains the winning fit. The recommendation still selects the smallest k within 0.02 of the highest base silhouette. Automatic export uses the same base scores.
+
+Through 2,000 usable rows, silhouette uses every row. Above that threshold we call silhouette_score with sample_size=2000 and random_state=42 independently of the fit seed. For 5,000 rows this reduces the pairwise scoring problem from 25 million pairs to 4 million. Fitting, inertia and assignment still use every usable row. If the random sample contains only one label, we reserve the first shuffled row of every label and fill the remaining sample from the same shuffled order. Responses that score a sample include a warning. [scikit-learn silhouette_score](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.silhouette_score.html)
+
+| Complete multipart request, seconds | 100 rows | 5,000 rows |
+|---|---:|---:|
+| Before · analyze at k=3 including full sweep and stability | 1.068 | 38.508 |
+| After · analyze at k=3 | 0.097 | 0.142 |
+| After · sweep with recommended-k stability | 0.194 | 1.706 |
+| After · automatic analyze including sweep and stability | 0.189 | 1.650 |
+
+These are separate local HTTPX ASGI requests, including response serialization, with one thread per numerical library. Each timing is a single observation. The original backend provided its sweep through analyze. Small differences across the two new sweep routes reflect run-to-run variation.
+
+The deployment budget assumes the Vercel Hobby plan with Fluid Compute enabled for this course project. Its Python function duration is 300 s by default and at maximum. Half the limit is 150 s. At the existing caps of 10,000 rows and 128 features, we submitted a 3,712,609-byte CSV with integer values from 0 through 99 across all 128 columns. Automatic analysis took 44.83 s. Analysis at k=10 with ten-seed stability took 41.48 s. The slower observation used 30% of the half-limit budget, so the 10,000-row cap is retained. These measurements cover local execution on the test inputs. Deployment latency and cold starts remain unmeasured. [Vercel Functions duration limits](https://vercel.com/docs/functions/limitations#max-duration)
