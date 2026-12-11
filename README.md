@@ -100,3 +100,15 @@ To intentionally recapture the [reference metrics](backend/tests/fixtures/legacy
 ## Team
 
 Group project by a team of five.
+
+## Frontend development
+
+Start FastAPI from the repository root with `.venv/bin/uvicorn backend.app:app --port 8000`. In a second terminal, run:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open localhost:3000. Use **Dataset → Use sample dataset → View results** to explore the bundled CSV. The development server proxies relative API requests to port 8000. To use a separate backend that permits your frontend origin, set `NEXT_PUBLIC_API_URL` to its full API base URL including `/api`. After changing backend schemas, run `npm run generate:api` from `frontend/` with the backend dependencies installed in the repository virtual environment.
